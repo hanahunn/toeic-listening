@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>TOEIC リスニング練習</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1b2733;--sub:#5a6875;--line:#d5dce3;--main:#1f5fa8;--main-ink:#fff;--ok:#19733f;--okbg:#e4f4ea;--ng:#b3261e;--ngbg:#fbe9e7}
+@media (prefers-color-scheme:dark){:root{--bg:#12181e;--card:#1b242c;--ink:#e6ecf1;--sub:#a3b0bc;--line:#36434f;--main:#7db4f0;--main-ink:#0d1a28;--ok:#7fd6a0;--okbg:#17362a;--ng:#ff9d94;--ngbg:#402220}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Yu Gothic UI","Hiragino Sans",Meiryo,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0 auto 0 0}
+button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 14px;min-height:40px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--main)}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--main);border-color:var(--main);color:var(--main-ink);font-weight:700}
+label{color:var(--sub);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:14px 16px 40px;max-width:1500px;margin:auto}
+@media (min-width:1100px){main{grid-template-columns:minmax(0,1.9fr) minmax(340px,1fr);align-items:start}.left{position:sticky;top:12px}}
+.video{aspect-ratio:16/9;width:min(100%,calc(64vh * 16 / 9));margin:auto;background:#000;border-radius:8px;overflow:hidden}
+.video iframe,.video>div{width:100%;height:100%;border:0;display:block}
+/* スマホの縦向き: 問題文は2列なので2倍に広げ、今の問題の列だけを見せる */
+.video.zoom{aspect-ratio:8/9;overflow-x:auto}
+.video.zoom iframe,.video.zoom>div{width:200%}
+/* スクリプトは左側の約3分の2にあるので1.5倍にする */
+.video.zoom.wide{aspect-ratio:32/27}
+.video.zoom.wide iframe{width:150%}
+@media (max-width:700px){
+  header{padding:8px 10px;gap:6px 10px}h1{display:none}header label{flex:1 1 auto;font-size:13px}header select{width:100%;padding:4px 6px}
+  main{padding:8px 8px 32px;gap:8px}.bar button{flex:1 1 auto;padding:6px 8px}
+}
+/* スマホの横向き: 高さいっぱいまで動画を大きくする */
+@media (max-height:500px) and (min-width:500px){.video{width:min(100%,calc(100vh * 16 / 9))}}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.status{color:var(--sub);font-size:14px;min-height:1.7em;margin:6px 0 0}
+.where{display:flex;justify-content:space-between;color:var(--sub);font-size:14px;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.q{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.q h2{font-size:15px;margin:0 0 8px}
+.choices{display:flex;gap:8px}
+.choices button{flex:1;font-weight:700;font-size:18px;min-height:48px}
+.choices button[aria-pressed=true]{border:2px solid var(--main);color:var(--main)}
+.choices button.ok{background:var(--okbg);border:2px solid var(--ok);color:var(--ok);opacity:1}
+.choices button.ng{background:var(--ngbg);border:2px solid var(--ng);color:var(--ng);opacity:1}
+.res{margin-top:10px}
+.res p{margin:4px 0}
+.verdict{font-weight:700}.verdict.ok{color:var(--ok)}.verdict.ng{color:var(--ng)}
+.words{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--sub)}
+summary{cursor:pointer;color:var(--main);font-size:14px;padding:6px 0}
+.nav{display:flex;gap:8px;flex-wrap:wrap}.nav .primary{flex:1}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin:12px 0}
+.grid button{padding:0;min-height:38px;font-size:14px}
+.grid .ok{background:var(--okbg);color:var(--ok)}.grid .ng{background:var(--ngbg);color:var(--ng);font-weight:700;text-decoration:underline}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">TOEIC リスニング練習</h1>
+  <label>テスト <select id="test"></select></label>
+  <label>出題 <select id="mode">
+    <option value="all">全部</option><option value="1">Part 1</option><option value="2">Part 2</option>
+    <option value="3">Part 3</option><option value="4">Part 4</option><option value="wrong">間違えた問題だけ</option>
+  </select></label>
+  <label>速さ <select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option></select></label>
+  <button id="showResult">成績</button>
+</header>
+<main>
+  <div class="left">
+    <div class="video"><div id="player"></div></div>
+    <div class="bar">
+      <button id="play" class="primary" disabled>▶ 音声を再生</button>
+      <button id="pause" disabled>一時停止</button>
+      <button id="rew">5秒戻る</button>
+      <button id="zoom" hidden>全体を見る</button>
+      <button id="script" hidden>スクリプトを見ながら聞く</button>
+      <button id="back" hidden>問題の画面に戻す</button>
+    </div>
+    <p class="status" id="status" role="status">動画を読み込んでいます…</p>
+  </div>
+  <div id="right"></div>
+</main>
+<script src="tests/list.js"></script>
+<script>
+// 開くテストを決める（?test=test02 の指定 → 前回のテスト → 一覧の先頭）
+const LIST = window.TOEIC_LIST, has = id => LIST.some(t => t.id === id);
+const asked = new URLSearchParams(location.search).get("test"), last = localStorage.getItem("toeic-last");
+const TEST_ID = has(asked) ? asked : has(last) ? last : LIST[0].id;
+localStorage.setItem("toeic-last", TEST_ID);
+document.write(`<script src="tests/${TEST_ID}.js"><\/script>`);
+</script>
+<script>
+const T = window.TOEIC_TEST, KEY = "toeic-" + T.id, $ = id => document.getElementById(id);
+const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明文問題"};
+// 保存データ: ans = 最新の解答, wrong = まだ正解し直していない問題, pos = 出題ごとの続きの位置
+let S = {ans:{}, wrong:[], mode:"all", pos:{}, rate:1};
+try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+let list = [], i = 0, picks = {}, checked = false, view = "quiz";
+let player, ready = false, seg = null, timer = null;
+
+function buildList() {
+  list = S.mode === "wrong" ? T.groups.filter(g => g.q.some(n => S.wrong.includes(n)))
+       : S.mode === "all" ? T.groups : T.groups.filter(g => g.part == S.mode);
+  i = S.mode === "wrong" ? 0 : Math.min(S.pos[S.mode] || 0, list.length - 1);
+}
+const cur = () => list[i];
+const letters = g => g.part === 2 ? ["A","B","C"] : ["A","B","C","D"];
+const status = t => { $("status").textContent = t; };
+
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+
+/* ---------- 動画 ---------- */
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player("player", {
+    videoId: T.video, width: "100%", height: "100%",
+    playerVars: { controls: 0, playsinline: 1, rel: 0, iv_load_policy: 3, start: Math.floor(cur() ? cur().t[0] + 7 : 95), origin: location.origin },
+    events: {
+      onReady() { ready = true; layout(); player.setPlaybackRate(+S.rate); $("play").disabled = $("pause").disabled = false; status("「音声を再生」を押すと始まります。"); if (cur()) cue(); },
+      onStateChange(e) { if (e.data === 1) noCaptions(); },
+      onError(e) { status("動画を再生できませんでした（エラー " + e.data + "）。ネット接続を確認し、localhost のアドレスで開いているか確かめてください。"); }
+    }
+  });
+};
+// 自動字幕が出ると答えが見えてしまうため消す
+function noCaptions() { try { player.unloadModule("captions"); } catch (e) {} }
+function stopTimer() { clearInterval(timer); timer = null; }
+function playSeg(range, msg, from = range[0]) {
+  if (!ready) return;
+  seg = range; stopTimer();
+  player.seekTo(from, true); player.playVideo(); status(msg);
+  let entered = false;
+  timer = setInterval(() => {
+    const t = player.getCurrentTime();
+    if (!entered) { entered = t >= range[0] - 1 && t < range[1]; return; }
+    if (t >= range[1]) { player.pauseVideo(); stopTimer(); status("再生が終わりました。もう一度聞くこともできます。"); }
+  }, 150);
+}
+// 画面の切り替わりが音声の少し後になるため、止めておく位置は開始の7秒後にする
+// 縦向きのスマホだけ拡大する。左右どちらの列かは Part 内の順番で決まる（1画面に2組）
+const narrow = matchMedia("(max-width:700px)");
+let whole = false;
+function layout(side) {
+  const g = cur(), can = narrow.matches && !!g && g.part >= 3 && view === "quiz", v = document.querySelector(".video");
+  $("zoom").hidden = !can; $("zoom").textContent = whole ? "文字を拡大" : "全体を見る";
+  v.classList.toggle("zoom", can && !whole); v.classList.toggle("wide", !!side);
+  if (!can || whole) return;
+  const right = side ? side === "right" : T.groups.filter(x => x.part === g.part).indexOf(g) % 2 === 1;
+  v.scrollLeft = right ? v.scrollWidth : 0;
+}
+$("zoom").onclick = () => { whole = !whole; layout($("back").hidden ? null : "left"); };
+narrow.onchange = () => layout();
+function cue() { if (ready && cur()) { stopTimer(); seg = null; player.pauseVideo(); player.seekTo(cur().t[0] + 7, true); status("「音声を再生」を押すと始まります。"); } }
+const playQuestion = () => { $("back").hidden = true; layout(); playSeg(cur().t, "問題の音声を再生しています。"); };
+$("play").onclick = playQuestion;
+$("pause").onclick = () => {
+  if (player.getPlayerState() === 1) { player.pauseVideo(); status("一時停止しています。「一時停止」をもう一度押すと続きから再生します。"); }
+  else if (timer) { player.playVideo(); status("再生しています。"); }
+  else playQuestion();
+};
+// 今の区間より前には戻らない
+$("rew").onclick = () => { if (ready && seg) playSeg(seg, "少し戻して再生しています。", Math.max(seg[0], player.getCurrentTime() - 5)); };
+$("script").onclick = () => { $("back").hidden = false; layout("left"); playSeg(cur().s, "動画内のスクリプトを表示しています。"); };
+$("back").onclick = () => { $("back").hidden = true; layout(); cue(); status("問題の画面に戻しました。"); };
+$("rate").onchange = e => { S.rate = e.target.value; save(); if (ready) player.setPlaybackRate(+S.rate); };
+$("mode").onchange = e => { S.mode = e.target.value; save(); buildList(); open(i); };
+$("showResult").onclick = () => view === "result" ? open(i) : result();
+
+/* ---------- 問題 ---------- */
+function open(k) {
+  i = k; picks = {}; checked = false; view = "quiz"; $("showResult").textContent = "成績";
+  if (S.mode !== "wrong") { S.pos[S.mode] = i; save(); }
+  $("back").hidden = true; cue(); render(); layout(); scrollTo(0, 0);
+}
+function check() {
+  const g = cur(); if (checked || g.q.some(n => !picks[n])) return;
+  checked = true;
+  for (const n of g.q) {
+    S.ans[n] = picks[n];
+    S.wrong = S.wrong.filter(x => x !== n);
+    if (picks[n] !== T.ex[n].a) S.wrong.push(n);
+  }
+  save(); render();
+}
+function next() { i < list.length - 1 ? open(i + 1) : result(); }
+
+function render() {
+  const R = $("right"), g = cur(); R.textContent = "";
+  $("script").hidden = !checked; $("play").disabled = !ready || !g;
+  if (!g) { R.append(el("div", {className:"q"}, "間違えた問題は残っていません。上の「出題」からほかの問題を選んでください。")); return; }
+  $("play").textContent = checked ? "▶ もう一度聞く" : "▶ 音声を再生";
+  R.append(el("div", {className:"where"}, el("span", {}, `Part ${g.part} ${PARTS[g.part]}`), el("span", {}, `${i + 1} / ${list.length}`)));
+  for (const n of g.q) {
+    const x = T.ex[n], box = el("section", {className:"q"}, el("h2", {}, "問題 " + n));
+    const row = el("div", {className:"choices"});
+    for (const c of letters(g)) {
+      const b = el("button", {textContent:c, disabled:checked, onclick(){ picks[n] = c; render(); $("right").querySelector(`[data-k="${n}${c}"]`).focus(); }});
+      b.dataset.k = n + c; b.setAttribute("aria-label", `問題${n} ${c}`); b.setAttribute("aria-pressed", picks[n] === c);
+      if (checked && c === x.a) b.classList.add("ok"); else if (checked && picks[n] === c) b.classList.add("ng");
+      row.append(b);
+    }
+    box.append(row);
+    if (checked) {
+      const good = picks[n] === x.a, res = el("div", {className:"res"});
+      res.append(el("p", {className:"verdict " + (good ? "ok" : "ng")}, good ? "○ 正解です" : `× 不正解です（正解は ${x.a}、あなたの答えは ${picks[n]}）`), el("p", {}, x.p));
+      const more = [el("p", {}, x.d), el("ul", {className:"words"}, ...x.v.map(w => el("li", {}, w)))];
+      if (good) res.append(el("details", {}, el("summary", {}, "くわしい解説"), ...more)); else res.append(...more);
+      box.append(res);
+    }
+    R.append(box);
+  }
+  const nav = el("div", {className:"nav"});
+  nav.append(el("button", {textContent:"前へ", disabled:i === 0, onclick(){ open(i - 1); }}));
+  if (checked) nav.append(el("button", {className:"primary", id:"next", textContent: i < list.length - 1 ? "次の問題へ" : "成績を見る", onclick:next}));
+  else {
+    nav.append(el("button", {className:"primary", id:"check", textContent:"答え合わせ", disabled:g.q.some(n => !picks[n]), onclick:check}));
+    nav.append(el("button", {textContent:"とばす", onclick:next}));
+  }
+  R.append(nav);
+  if (checked) $("next").focus({preventScroll:true});
+}
+
+function result() {
+  view = "result"; layout(); cue(); $("script").hidden = true; $("play").disabled = true; $("showResult").textContent = "問題に戻る";
+  const R = $("right"); R.textContent = "";
+  const card = el("section", {className:"q"}, el("h2", {}, "成績（最新の解答）")), tb = el("table");
+  tb.append(el("tr", {}, ...["Part","正解","解いた数","正答率"].map(t => el("th", {}, t))));
+  const line = (name, ns) => { const d = ns.filter(n => S.ans[n]), o = d.filter(n => S.ans[n] === T.ex[n].a);
+    tb.append(el("tr", {}, el("td", {}, name), el("td", {}, String(o.length)), el("td", {}, `${d.length} / ${ns.length}`), el("td", {}, d.length ? Math.round(o.length / d.length * 100) + "%" : "－"))); };
+  for (const p of [1,2,3,4]) line("Part " + p, T.groups.filter(g => g.part === p).flatMap(g => g.q));
+  line("合計", T.groups.flatMap(g => g.q));
+  const grid = el("div", {className:"grid"});
+  T.groups.forEach((g, k) => g.q.forEach(n => grid.append(el("button", {textContent:n, title:"この問題を開く",
+    className: S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "", onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))));
+  const again = el("button", {className:"primary", textContent:`間違えた問題を解き直す（${S.wrong.length}問）`, disabled:!S.wrong.length,
+    onclick(){ S.mode = $("mode").value = "wrong"; save(); buildList(); open(0); }});
+  const reset = el("button", {textContent:"記録を消す", onclick(){ if (confirm("解答の記録をすべて消しますか？ 元には戻せません。")) { S.ans = {}; S.wrong = []; S.pos = {}; save(); buildList(); result(); } }});
+  card.append(tb, grid, el("div", {className:"nav"}, again, reset)); R.append(card);
+}
+
+document.title = T.title;
+LIST.forEach(t => $("test").append(el("option", {value:t.id, textContent:t.title})));
+$("test").value = T.id;
+$("test").onchange = e => { location.search = "?test=" + e.target.value; };
+$("mode").value = S.mode; $("rate").value = S.rate;
+buildList(); render(); layout();
+document.head.append(el("script", {src:"https://www.youtube.com/iframe_api", onerror(){ status("YouTube に接続できませんでした。ネット接続を確認してください。"); }}));
+</script>
+</body>
+</html>
