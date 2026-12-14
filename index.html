@@ -158,7 +158,8 @@ function layout(side) {
   v.classList.toggle("zoom", can && !whole); v.classList.toggle("wide", !!side);
   if (!can || whole) return;
   const right = side ? side === "right" : T.groups.filter(x => x.part === g.part).indexOf(g) % 2 === 1;
-  v.scrollLeft = right ? v.scrollWidth : 0;
+  // 図つきの組などで列の境目に文字がかかるときは、テスト側の x（左端の位置, 0〜0.5）を使う
+  v.scrollLeft = !side && g.x !== undefined ? v.scrollWidth * g.x : right ? v.scrollWidth : 0;
 }
 $("zoom").onclick = () => { whole = !whole; layout($("back").hidden ? null : "left"); };
 narrow.onchange = () => layout();
@@ -299,7 +300,7 @@ function sharePanel() {
       }})));
     return box;
   }
-  const url = el("input", {id:"shareUrl", type:"url", autocomplete:"off", placeholder:"https://script.google.com/macros/s/…/exec"});
+  const url = el("input", {id:"shareUrl", type:"url", autocomplete:"off", placeholder:"ここに URL を貼り付け"});
   const key = el("input", {id:"shareKey", type:"password", autocomplete:"current-password"});
   const msg = el("p", {className:"status"}), go = el("button", {className:"primary", textContent:"共有を始める"}), form = el("form", {noValidate:true}); msg.setAttribute("role", "status");
   form.append(el("p", {}, "この端末で最初に1回だけ入力します。この端末の成績も共有側へ移ります。"),
