@@ -56,6 +56,10 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin:12px 0}
 .grid button{padding:0;min-height:38px;font-size:14px}
 .grid .ok{background:var(--okbg);color:var(--ok)}.grid .ng{background:var(--ngbg);color:var(--ng);font-weight:700;text-decoration:underline}
+.share label{display:block;margin:8px 0 2px}
+.share input{font:inherit;width:100%;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:40px}
+.share input:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.share p{margin:4px 0}.share .nav{margin-top:10px}.alert{color:var(--ng)}
 </style>
 </head>
 <body>
@@ -81,6 +85,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
       <button id="back" hidden>問題の画面に戻す</button>
     </div>
     <p class="status" id="status" role="status">動画を読み込んでいます…</p>
+    <p class="status alert" id="unsent" role="status" hidden></p>
   </div>
   <div id="right"></div>
 </main>
@@ -97,9 +102,11 @@ document.write(`<script src="tests/${TEST_ID}.js"><\/script>`);
 const T = window.TOEIC_TEST, KEY = "toeic-" + T.id, $ = id => document.getElementById(id);
 const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明文問題"};
 // 保存データ: ans = 最新の解答, wrong = まだ正解し直していない問題, pos = 出題ごとの続きの位置
-let S = {ans:{}, wrong:[], mode:"all", pos:{}, rate:1};
-try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+// at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻
+const read = key => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
+const write = (key, v) => localStorage.setItem(key, JSON.stringify(v));
+let S = Object.assign({ans:{}, wrong:[], mode:"all", pos:{}, rate:1, at:{}, cleared:0}, read(KEY));
+const save = () => write(KEY, S);
 
 let list = [], i = 0, picks = {}, checked = false, view = "quiz";
 let player, ready = false, seg = null, timer = null;
@@ -171,6 +178,132 @@ $("rate").onchange = e => { S.rate = e.target.value; save(); if (ready) player.s
 $("mode").onchange = e => { S.mode = e.target.value; save(); buildList(); open(i); };
 $("showResult").onclick = () => view === "result" ? open(i) : result();
 
+/* ---------- 成績の共有（設定した端末だけで動く） ---------- */
+// 保存先の URL と合言葉はこのファイルに書かず、端末ごとに入力してもらう
+const CFG = "toeic-sync", DIRTY = "toeic-sync-dirty"; // DIRTY = まだ送れていないテスト
+let cfg = read(CFG), busy = false, again = false, retry = null, synced = null, problem = "";
+const shared = () => !!cfg.url;
+const ERR = {
+  key: "合言葉が違います。", setup: "保存先に合言葉（12文字以上）が登録されていません。",
+  net: "保存先につながりませんでした。", busy: "保存先が混み合っています。", bad: "保存先とのやり取りに失敗しました。"
+};
+
+// 共有する形: { c: 記録を消した時刻, a: { 問題番号: [解答, 解答した時刻] } }。時刻のない昔の解答は 1（いちばん古い）とする
+function pack(s) {
+  const a = {}; for (const n in s.ans || {}) a[n] = [s.ans[n], (s.at || {})[n] || 1];
+  return {c:s.cleared || 0, a};
+}
+function unpack(s, d) { s.ans = {}; s.at = {}; s.cleared = d.c; for (const n in d.a) [s.ans[n], s.at[n]] = d.a[n]; }
+// 問題ごとに新しいほうを残し、「記録を消す」より前の解答は捨てる（保存先の merge と同じ）
+function merge(x, y) {
+  const out = {c:Math.max(x.c, y.c), a:{}};
+  for (const s of [x, y]) for (const n in s.a) {
+    const v = s.a[n], o = out.a[n];
+    if (v[1] > out.c && (!o || v[1] > o[1] || (v[1] === o[1] && v[0] > o[0]))) out.a[n] = v;
+  }
+  return out;
+}
+// ほかの端末の成績を、開いているテストに取り込む
+function absorb(d) {
+  const old = pack(S), now = merge(old, d);
+  if (JSON.stringify(old) === JSON.stringify(now)) return false;
+  if (now.c > old.c) S.pos = {};
+  unpack(S, now);
+  S.wrong = Object.keys(S.ans).filter(n => T.ex[n] && S.ans[n] !== T.ex[n].a).map(Number);
+  // 解いている途中の画面は動かさない
+  if (view === "result") result();
+  else if (S.mode === "wrong" && !checked && !seg && !Object.keys(picks).length) {
+    const g = cur(); buildList(); const k = list.indexOf(g); if (k < 0) open(0); else { i = k; render(); }
+  }
+  return true;
+}
+function markDirty(id) { if (shared()) { const d = read(DIRTY); d[id] = (d[id] || 0) + 1; write(DIRTY, d); } }
+
+async function post(c, tests) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000), body = JSON.stringify({key:c.key, tests});
+  try {
+    // text/plain にすると、Apps Script が対応していない事前確認の通信が起きない
+    const r = await fetch(c.url, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body, credentials:"omit", referrerPolicy:"no-referrer", keepalive:body.length < 60000, signal:stop.signal});
+    const d = await r.json();
+    return d.ok ? d : {ok:false, error:d.error in ERR ? d.error : "bad"};
+  } catch (e) { return {ok:false, error:"net"}; } finally { clearTimeout(t); }
+}
+// 送信と読み込みを兼ねる。届いた成績と手元の成績を合わせるので、何度行っても結果は同じになる
+async function sync() {
+  if (!shared()) return;
+  if (busy) { again = true; return; }
+  busy = true; clearTimeout(retry); shareStatus();
+  const used = cfg, sent = read(DIRTY), tests = {};
+  for (const id of new Set([T.id, ...Object.keys(sent)])) tests[id] = pack(id === T.id ? S : read("toeic-" + id));
+  const r = await post(used, tests);
+  busy = false;
+  if (cfg === used) {
+    problem = r.ok ? "" : r.error;
+    if (r.ok) {
+      for (const id in r.tests) {
+        if (id === T.id) { if (absorb(r.tests[id])) save(); }
+        else { const s = read("toeic-" + id); unpack(s, merge(pack(s), r.tests[id])); write("toeic-" + id, s); }
+      }
+      const d = read(DIRTY); for (const id in sent) if (r.tests[id] && d[id] === sent[id]) delete d[id]; write(DIRTY, d);
+      synced = new Date();
+    } else if (r.error === "net" || r.error === "busy") retry = setTimeout(sync, 30000);
+  }
+  shareStatus();
+  if (again) { again = false; sync(); }
+}
+function shareStatus() {
+  const left = shared() && Object.keys(read(DIRTY)).length > 0, p = $("unsent");
+  const keep = left ? "未送信の成績はこの端末に残っています。" : "", fix = problem === "key" || problem === "setup" || problem === "bad";
+  p.textContent = ERR[problem] + keep + (fix ? "「成績」の画面で共有を確認してください。" : "つながったら自動で送ります。");
+  p.hidden = !shared() || !problem || !(left || fix);
+  if ($("shareState")) $("shareState").textContent = busy ? "共有先とやり取りしています…" : problem ? ERR[problem] + keep
+    : synced ? `共有しています（${synced.toLocaleTimeString("ja-JP", {hour:"2-digit", minute:"2-digit"})} に更新）。` : "共有しています。";
+}
+
+// 最初の1回: 合言葉を確かめてから、この端末の成績を共有側へ移す
+async function connect(url, key, say) {
+  if (!/^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(url)) return say("保存先 URL を確かめてください。https://script.google.com/ で始まり、/exec で終わります。");
+  if (!key) return say("合言葉を入力してください。");
+  say("保存先に確認しています…");
+  const c = {url, key}, empty = {}; LIST.forEach(t => { empty[t.id] = {c:0, a:{}}; });
+  const r = await post(c, empty);
+  if (!r.ok) return say(ERR[r.error] + (r.error === "net" ? "URL と電波、公開の設定（アクセスできるユーザー: 全員）を確かめてください。" : ""));
+  // 共有側で記録を消したことがあると、それより古い解答は消える。黙って消さずに確かめる
+  const local = LIST.map(t => [t.id, t.id === T.id ? S : read("toeic-" + t.id)]);
+  const stale = local.map(([id, s]) => [id, s, Object.entries(pack(s).a).filter(([, v]) => v[1] <= r.tests[id].c).map(([n]) => n)]).filter(x => x[2].length);
+  const count = stale.reduce((m, x) => m + x[2].length, 0);
+  if (count && confirm(`共有側では、以前に記録を消しています。この端末に残っている古い解答が ${count} 問あります。\n\nOK: この端末の解答を共有側へ移す\nキャンセル: この端末からも消す`))
+    for (const [id, s, ns] of stale) { s.at = s.at || {}; for (const n of ns) s.at[n] = r.tests[id].c + 1; write("toeic-" + id, s); }
+  cfg = c; write(CFG, cfg); problem = "";
+  for (const [id, s] of local) if (Object.keys(pack(s).a).length) markDirty(id);
+  if (view === "result") result();
+  sync();
+}
+function sharePanel() {
+  const box = el("section", {className:"q share"}, el("h2", {}, "PC とスマホで成績を共有"));
+  if (shared()) {
+    box.append(el("p", {id:"shareState"}), el("div", {className:"nav"},
+      el("button", {textContent:"今すぐ更新", onclick:sync}),
+      el("button", {textContent:"この端末の共有をやめる", onclick(){
+        if (!confirm("この端末から、保存先 URL と合言葉を消しますか？ 成績はこの端末にも共有側にも残ります。")) return;
+        cfg = {}; problem = ""; synced = null; localStorage.removeItem(CFG); localStorage.removeItem(DIRTY); shareStatus(); result();
+      }})));
+    return box;
+  }
+  const url = el("input", {id:"shareUrl", type:"url", autocomplete:"off", placeholder:"https://script.google.com/macros/s/…/exec"});
+  const key = el("input", {id:"shareKey", type:"password", autocomplete:"current-password"});
+  const msg = el("p", {className:"status"}), go = el("button", {className:"primary", textContent:"共有を始める"}), form = el("form", {}); msg.setAttribute("role", "status");
+  form.append(el("p", {}, "この端末で最初に1回だけ入力します。この端末の成績も共有側へ移ります。"),
+    el("label", {htmlFor:"shareUrl"}, "保存先 URL"), url, el("label", {htmlFor:"shareKey"}, "合言葉"), key, el("div", {className:"nav"}, go), msg);
+  form.onsubmit = async e => { e.preventDefault(); go.disabled = true; await connect(url.value.trim(), key.value.trim(), t => { msg.textContent = t; }); go.disabled = false; };
+  box.append(el("details", {}, el("summary", {}, "共有を設定する"), form));
+  return box;
+}
+addEventListener("online", sync);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+// 同じ端末の別のタブで解いた分も取り込む
+addEventListener("storage", e => { if (e.key === KEY && e.newValue) absorb(pack(read(KEY))); });
+
 /* ---------- 問題 ---------- */
 function open(k) {
   i = k; picks = {}; checked = false; view = "quiz"; $("showResult").textContent = "成績";
@@ -182,10 +315,11 @@ function check() {
   checked = true;
   for (const n of g.q) {
     S.ans[n] = picks[n];
+    S.at[n] = Math.max(Date.now(), S.cleared + 1, (S.at[n] || 0) + 1); // 端末の時計がずれていても、今の解答を前の記録より新しくする
     S.wrong = S.wrong.filter(x => x !== n);
     if (picks[n] !== T.ex[n].a) S.wrong.push(n);
   }
-  save(); render();
+  save(); markDirty(T.id); render(); sync();
 }
 function next() { i < list.length - 1 ? open(i + 1) : result(); }
 
@@ -239,8 +373,12 @@ function result() {
     className: S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "", onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))));
   const again = el("button", {className:"primary", textContent:`間違えた問題を解き直す（${S.wrong.length}問）`, disabled:!S.wrong.length,
     onclick(){ S.mode = $("mode").value = "wrong"; save(); buildList(); open(0); }});
-  const reset = el("button", {textContent:"記録を消す", onclick(){ if (confirm("解答の記録をすべて消しますか？ 元には戻せません。")) { S.ans = {}; S.wrong = []; S.pos = {}; save(); buildList(); result(); } }});
-  card.append(tb, grid, el("div", {className:"nav"}, again, reset)); R.append(card);
+  const reset = el("button", {textContent:"記録を消す", onclick(){ 
+    if (!confirm("このテストの解答の記録をすべて消しますか？ 元には戻せません。" + (shared() ? "共有しているほかの端末からも消えます。" : ""))) return;
+    if (shared()) S.cleared = Math.max(Date.now(), S.cleared + 1, ...Object.values(S.at)); // ほかの端末から復活しないように、消した時刻を残す
+    S.ans = {}; S.at = {}; S.wrong = []; S.pos = {}; save(); markDirty(T.id); buildList(); result(); sync();
+  }});
+  card.append(tb, grid, el("div", {className:"nav"}, again, reset)); R.append(card, sharePanel()); shareStatus();
 }
 
 document.title = T.title;
@@ -248,7 +386,7 @@ LIST.forEach(t => $("test").append(el("option", {value:t.id, textContent:t.title
 $("test").value = T.id;
 $("test").onchange = e => { location.search = "?test=" + e.target.value; };
 $("mode").value = S.mode; $("rate").value = S.rate;
-buildList(); render(); layout();
+buildList(); render(); layout(); sync();
 document.head.append(el("script", {src:"https://www.youtube.com/iframe_api", onerror(){ status("YouTube に接続できませんでした。ネット接続を確認してください。"); }}));
 </script>
 </body>
