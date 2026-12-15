@@ -7,8 +7,8 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>TOEIC リスニング練習</title>
 <style>
-:root{--bg:#f4f6f8;--card:#fff;--ink:#1b2733;--sub:#5a6875;--line:#d5dce3;--main:#1f5fa8;--main-ink:#fff;--ok:#19733f;--okbg:#e4f4ea;--ng:#b3261e;--ngbg:#fbe9e7}
-@media (prefers-color-scheme:dark){:root{--bg:#12181e;--card:#1b242c;--ink:#e6ecf1;--sub:#a3b0bc;--line:#36434f;--main:#7db4f0;--main-ink:#0d1a28;--ok:#7fd6a0;--okbg:#17362a;--ng:#ff9d94;--ngbg:#402220}}
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1b2733;--sub:#5a6875;--line:#d5dce3;--main:#1f5fa8;--main-ink:#fff;--ok:#19733f;--okbg:#e4f4ea;--ng:#b3261e;--ngbg:#fbe9e7;--mark:#9a6700}
+@media (prefers-color-scheme:dark){:root{--bg:#12181e;--card:#1b242c;--ink:#e6ecf1;--sub:#a3b0bc;--line:#36434f;--main:#7db4f0;--main-ink:#0d1a28;--ok:#7fd6a0;--okbg:#17362a;--ng:#ff9d94;--ngbg:#402220;--mark:#f2c14e}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Yu Gothic UI","Hiragino Sans",Meiryo,sans-serif}
@@ -56,6 +56,11 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin:12px 0}
 .grid button{padding:0;min-height:38px;font-size:14px}
 .grid .ok{background:var(--okbg);color:var(--ok)}.grid .ng{background:var(--ngbg);color:var(--ng);font-weight:700;text-decoration:underline}
+/* マーク: 見直したい問題に付ける印 */
+.q .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px}.q .head h2{margin:0}
+.mark{min-height:34px;padding:2px 10px;font-size:14px;color:var(--sub)}
+.mark[aria-pressed=true]{border:2px solid var(--mark);color:var(--mark);font-weight:700}
+.grid button{position:relative}.grid .mk::after{content:"★";position:absolute;top:-7px;right:-3px;font-size:13px;line-height:1;color:var(--mark)}
 .share label{display:block;margin:8px 0 2px}
 .share input{font:inherit;width:100%;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:40px}
 .share input:focus-visible{outline:3px solid var(--main);outline-offset:2px}
@@ -68,7 +73,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
   <label>テスト <select id="test"></select></label>
   <label>出題 <select id="mode">
     <option value="all">全部</option><option value="1">Part 1</option><option value="2">Part 2</option>
-    <option value="3">Part 3</option><option value="4">Part 4</option><option value="wrong">間違えた問題だけ</option>
+    <option value="3">Part 3</option><option value="4">Part 4</option><option value="wrong">間違えた問題だけ</option><option value="marked">マークした問題だけ</option>
   </select></label>
   <label>速さ <select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option></select></label>
   <button id="showResult">成績</button>
@@ -102,19 +107,26 @@ document.write(`<script src="tests/${TEST_ID}.js"><\/script>`);
 const T = window.TOEIC_TEST, KEY = "toeic-" + T.id, $ = id => document.getElementById(id);
 const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明文問題"};
 // 保存データ: ans = 最新の解答, wrong = まだ正解し直していない問題, pos = 出題ごとの続きの位置
-// at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻
+// at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻, marks = マークした問題（この端末だけ）
 const read = key => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
 const write = (key, v) => localStorage.setItem(key, JSON.stringify(v));
-let S = Object.assign({ans:{}, wrong:[], mode:"all", pos:{}, rate:1, at:{}, cleared:0}, read(KEY));
+let S = Object.assign({ans:{}, wrong:[], mode:"all", pos:{}, rate:1, at:{}, cleared:0, marks:[]}, read(KEY));
 const save = () => write(KEY, S);
 
 let list = [], i = 0, picks = {}, checked = false, view = "quiz";
 let player, ready = false, seg = null, timer = null;
 
+// 「間違えた問題」と「マークした問題」は中身が変わるので、続きの位置を残さず先頭から出す
+const picked = () => S.mode === "wrong" || S.mode === "marked";
 function buildList() {
   list = S.mode === "wrong" ? T.groups.filter(g => g.q.some(n => S.wrong.includes(n)))
+       : S.mode === "marked" ? T.groups.filter(g => g.q.some(n => S.marks.includes(n)))
        : S.mode === "all" ? T.groups : T.groups.filter(g => g.part == S.mode);
-  i = S.mode === "wrong" ? 0 : Math.min(S.pos[S.mode] || 0, list.length - 1);
+  i = picked() ? 0 : Math.min(S.pos[S.mode] || 0, list.length - 1);
+}
+function toggleMark(n) {
+  S.marks = S.marks.includes(n) ? S.marks.filter(x => x !== n) : [...S.marks, n].sort((a, b) => a - b);
+  save();
 }
 const cur = () => list[i];
 const letters = g => g.part === 2 ? ["A","B","C"] : ["A","B","C","D"];
@@ -317,7 +329,7 @@ addEventListener("storage", e => { if (e.key === KEY && e.newValue) absorb(pack(
 /* ---------- 問題 ---------- */
 function open(k) {
   i = k; picks = {}; checked = false; view = "quiz"; $("showResult").textContent = "成績";
-  if (S.mode !== "wrong") { S.pos[S.mode] = i; save(); }
+  if (!picked()) { S.pos[S.mode] = i; save(); }
   $("back").hidden = true; cue(); render(); layout(); scrollTo(0, 0);
 }
 function check() {
@@ -336,11 +348,19 @@ function next() { i < list.length - 1 ? open(i + 1) : result(); }
 function render() {
   const R = $("right"), g = cur(); R.textContent = "";
   $("script").hidden = !checked; $("play").disabled = !ready || !g;
-  if (!g) { R.append(el("div", {className:"q"}, "間違えた問題は残っていません。上の「出題」からほかの問題を選んでください。")); return; }
+  if (!g) {
+    R.append(el("div", {className:"q"}, S.mode === "marked"
+      ? "マークした問題はありません。問題の右上の「☆ マーク」を押すと、あとでその問題だけを解き直せます。上の「出題」からほかの問題を選んでください。"
+      : "間違えた問題は残っていません。上の「出題」からほかの問題を選んでください。"));
+    return;
+  }
   $("play").textContent = checked ? "▶ もう一度聞く" : "▶ 音声を再生";
   R.append(el("div", {className:"where"}, el("span", {}, `Part ${g.part} ${PARTS[g.part]}`), el("span", {}, `${i + 1} / ${list.length}`)));
   for (const n of g.q) {
-    const x = T.ex[n], box = el("section", {className:"q"}, el("h2", {}, "問題 " + n));
+    const on = S.marks.includes(n), mark = el("button", {className:"mark", textContent: on ? "★ マーク済み" : "☆ マーク",
+      title: on ? "マークを外す" : "あとで解き直す問題としてマークする", onclick(){ toggleMark(n); render(); $("right").querySelector(`[data-m="${n}"]`).focus(); }});
+    mark.dataset.m = n; mark.setAttribute("aria-pressed", on); mark.setAttribute("aria-label", `問題${n}をマーク`);
+    const x = T.ex[n], box = el("section", {className:"q"}, el("div", {className:"head"}, el("h2", {}, "問題 " + n), mark));
     const row = el("div", {className:"choices"});
     for (const c of letters(g)) {
       const b = el("button", {textContent:c, disabled:checked, onclick(){ picks[n] = c; render(); $("right").querySelector(`[data-k="${n}${c}"]`).focus(); }});
@@ -379,16 +399,17 @@ function result() {
   for (const p of [1,2,3,4]) line("Part " + p, T.groups.filter(g => g.part === p).flatMap(g => g.q));
   line("合計", T.groups.flatMap(g => g.q));
   const grid = el("div", {className:"grid"});
-  T.groups.forEach((g, k) => g.q.forEach(n => grid.append(el("button", {textContent:n, title:"この問題を開く",
-    className: S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "", onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))));
-  const again = el("button", {className:"primary", textContent:`間違えた問題を解き直す（${S.wrong.length}問）`, disabled:!S.wrong.length,
-    onclick(){ S.mode = $("mode").value = "wrong"; save(); buildList(); open(0); }});
+  T.groups.forEach((g, k) => g.q.forEach(n => grid.append(el("button", {textContent:n, title: S.marks.includes(n) ? "この問題を開く（マーク済み）" : "この問題を開く",
+    className: (S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "") + (S.marks.includes(n) ? " mk" : ""), onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))));
+  const start = mode => { S.mode = $("mode").value = mode; save(); buildList(); open(0); };
+  const again = el("button", {className:"primary", textContent:`間違えた問題を解き直す（${S.wrong.length}問）`, disabled:!S.wrong.length, onclick(){ start("wrong"); }});
+  const marked = el("button", {className:"primary", textContent:`マークした問題を解く（${S.marks.length}問）`, disabled:!S.marks.length, onclick(){ start("marked"); }});
   const reset = el("button", {textContent:"記録を消す", onclick(){ 
     if (!confirm("このテストの解答の記録をすべて消しますか？ 元には戻せません。" + (shared() ? "共有しているほかの端末からも消えます。" : ""))) return;
     if (shared()) S.cleared = Math.max(Date.now(), S.cleared + 1, ...Object.values(S.at)); // ほかの端末から復活しないように、消した時刻を残す
     S.ans = {}; S.at = {}; S.wrong = []; S.pos = {}; save(); markDirty(T.id); buildList(); result(); sync();
   }});
-  card.append(tb, grid, el("div", {className:"nav"}, again, reset)); R.append(card, sharePanel()); shareStatus();
+  card.append(tb, grid, el("p", {className:"status"}, "★ はマークした問題です。"), el("div", {className:"nav"}, again, marked, reset)); R.append(card, sharePanel()); shareStatus();
 }
 
 document.title = T.title;
