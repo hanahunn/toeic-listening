@@ -61,6 +61,28 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
 .mark{min-height:34px;padding:2px 10px;font-size:14px;color:var(--sub)}
 .mark[aria-pressed=true]{border:2px solid var(--mark);color:var(--mark);font-weight:700}
 .grid button{position:relative}.grid .mk::after{content:"★";position:absolute;top:-7px;right:-3px;font-size:13px;line-height:1;color:var(--mark)}
+/* リーディング: 左に本文、右に設問 */
+.doc,.stem,.choices.col{font-family:"Segoe UI","Helvetica Neue",Arial,"Yu Gothic UI",sans-serif}
+.doc{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow:auto;max-height:calc(100vh - 24px)}
+@media (max-width:1099px){.doc{max-height:62vh}}
+.doc .lead{font-size:14px;color:var(--sub);margin:0 0 10px;font-style:italic}
+.doc .sheet{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:12px;background:var(--bg)}
+.doc .sheet h3{font-size:17px;margin:0 0 8px;text-align:center}
+.doc .meta{font-size:14px;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:10px}
+.doc p{margin:0 0 10px}.doc ul{margin:0 0 10px;padding-left:22px}
+.doc table{font-size:14px;margin:6px 0 10px}.doc td,.doc th{border:1px solid var(--line);padding:4px 8px}
+.doc .msg{margin:0 0 10px}.doc .who{font-weight:700}.doc .time{color:var(--sub);font-size:13px;margin-left:6px}
+.doc .sign{margin-top:12px}
+/* スマホ: 列の多い表が枠からはみ出さないよう, 余白と文字を詰め, それでも広い表は枠の中で横にずらせる */
+@media (max-width:600px){.doc{padding:10px}.doc .sheet{padding:10px 8px;overflow-x:auto}.doc table{font-size:12.5px}.doc td,.doc th{padding:3px}}
+.blank{font-weight:700;color:var(--main);white-space:nowrap}
+.doc details{margin-top:6px;font-family:"Yu Gothic UI","Hiragino Sans",Meiryo,sans-serif}
+.ja,.more{white-space:pre-line}
+.stem{margin:0 0 10px;font-size:17px;line-height:1.8}
+.choices.col{flex-direction:column}
+.choices.col button{text-align:left;font-weight:400;font-size:16px;min-height:44px;padding:8px 12px}
+.choices.col button b{margin-right:8px}
+main.solo{grid-template-columns:minmax(0,860px);justify-content:center}
 .share label{display:block;margin:8px 0 2px}
 .share input{font:inherit;width:100%;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:40px}
 .share input:focus-visible{outline:3px solid var(--main);outline-offset:2px}
@@ -90,6 +112,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--li
       <button id="back" hidden>問題の画面に戻す</button>
     </div>
     <p class="status" id="status" role="status">動画を読み込んでいます…</p>
+    <div id="doc" class="doc" hidden></div>
     <p class="status alert" id="unsent" role="status" hidden></p>
   </div>
   <div id="right"></div>
@@ -105,7 +128,9 @@ document.write(`<script src="tests/${TEST_ID}.js"><\/script>`);
 </script>
 <script>
 const T = window.TOEIC_TEST, KEY = "toeic-" + T.id, $ = id => document.getElementById(id);
-const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明文問題"};
+const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明文問題", 5:"短文穴埋め", 6:"長文穴埋め", 7:"読解"};
+// リーディングのテストは動画を使わず、左に本文、右に設問と選択肢を出す
+const READ = T.kind === "reading", PARTNUMS = [...new Set(T.groups.map(g => g.part))];
 // 保存データ: ans = 最新の解答, wrong = まだ正解し直していない問題, pos = 出題ごとの続きの位置
 // at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻, marks = マークした問題（この端末だけ）
 const read = key => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
@@ -165,6 +190,7 @@ function playSeg(range, msg, from = range[0]) {
 const narrow = matchMedia("(max-width:700px)");
 let whole = false;
 function layout(side) {
+  if (READ) { $("zoom").hidden = true; return; }
   const g = cur(), can = narrow.matches && !!g && g.part >= 3 && view === "quiz", v = document.querySelector(".video");
   $("zoom").hidden = !can; $("zoom").textContent = whole ? "文字を拡大" : "全体を見る";
   v.classList.toggle("zoom", can && !whole); v.classList.toggle("wide", !!side);
@@ -345,9 +371,32 @@ function check() {
 }
 function next() { i < list.length - 1 ? open(i + 1) : result(); }
 
+// リーディングの本文。選択肢を押すたびに作り直すと読んでいた位置が戻るので、組か答え合わせが変わったときだけ作る
+let docKey = "";
+function showDoc(g) {
+  const D = $("doc"), has = READ && !!g && !!g.doc && view === "quiz";
+  D.hidden = !has; document.querySelector("main").classList.toggle("solo", READ && !has);
+  const k = has ? g.q[0] + ":" + checked : "";
+  if (k === docKey) return;
+  const same = has && docKey.split(":")[0] === String(g.q[0]), top = D.scrollTop;
+  docKey = k; D.textContent = "";
+  if (!has) return;
+  D.append(el("p", {className:"lead"}, `Questions ${g.q[0]}-${g.q[g.q.length - 1]} refer to the following ${g.label}.`));
+  for (const s of g.doc) {
+    const sh = el("div", {className:"sheet"}), body = el("div");
+    if (s.title) sh.append(el("h3", {}, s.title));
+    if (s.meta) sh.append(el("div", {className:"meta"}, ...s.meta.map(([a, b]) => el("div", {}, el("b", {}, a + ": "), b))));
+    body.innerHTML = s.html; // 本文は自作のテストデータだけ（外から受け取った文字は入れない）
+    sh.append(body); D.append(sh);
+  }
+  if (checked && g.ja) D.append(el("details", {open:true}, el("summary", {}, "本文の和訳"), el("p", {className:"ja"}, g.ja)));
+  D.scrollTop = same ? top : 0;
+}
+
 function render() {
   const R = $("right"), g = cur(); R.textContent = "";
-  $("script").hidden = !checked; $("play").disabled = !ready || !g;
+  $("script").hidden = READ || !checked; $("play").disabled = !ready || !g;
+  showDoc(g);
   if (!g) {
     R.append(el("div", {className:"q"}, S.mode === "marked"
       ? "マークした問題はありません。問題の右上の「☆ マーク」を押すと、あとでその問題だけを解き直せます。上の「出題」からほかの問題を選んでください。"
@@ -361,9 +410,11 @@ function render() {
       title: on ? "マークを外す" : "あとで解き直す問題としてマークする", onclick(){ toggleMark(n); render(); $("right").querySelector(`[data-m="${n}"]`).focus(); }});
     mark.dataset.m = n; mark.setAttribute("aria-pressed", on); mark.setAttribute("aria-label", `問題${n}をマーク`);
     const x = T.ex[n], box = el("section", {className:"q"}, el("div", {className:"head"}, el("h2", {}, "問題 " + n), mark));
-    const row = el("div", {className:"choices"});
-    for (const c of letters(g)) {
-      const b = el("button", {textContent:c, disabled:checked, onclick(){ picks[n] = c; render(); $("right").querySelector(`[data-k="${n}${c}"]`).focus(); }});
+    if (READ && x.q) box.append(el("p", {className:"stem"}, x.q));
+    const row = el("div", {className: READ ? "choices col" : "choices"});
+    for (const [k, c] of letters(g).entries()) {
+      const b = el("button", {disabled:checked, onclick(){ picks[n] = c; render(); $("right").querySelector(`[data-k="${n}${c}"]`).focus(); }});
+      if (READ) b.append(el("b", {}, `(${c})`), x.c[k]); else b.textContent = c;
       b.dataset.k = n + c; b.setAttribute("aria-label", `問題${n} ${c}`); b.setAttribute("aria-pressed", picks[n] === c);
       if (checked && c === x.a) b.classList.add("ok"); else if (checked && picks[n] === c) b.classList.add("ng");
       row.append(b);
@@ -372,7 +423,8 @@ function render() {
     if (checked) {
       const good = picks[n] === x.a, res = el("div", {className:"res"});
       res.append(el("p", {className:"verdict " + (good ? "ok" : "ng")}, good ? "○ 正解です" : `× 不正解です（正解は ${x.a}、あなたの答えは ${picks[n]}）`), el("p", {}, x.p));
-      const more = [el("p", {}, x.d), el("ul", {className:"words"}, ...x.v.map(w => el("li", {}, w)))];
+      const more = [el("p", {className:"more"}, x.d), el("ul", {className:"words"}, ...x.v.map(w => el("li", {}, w)))];
+      if (x.ja) more.unshift(el("p", {className:"ja"}, "和訳: " + x.ja));
       if (good) res.append(el("details", {}, el("summary", {}, "くわしい解説"), ...more)); else res.append(...more);
       box.append(res);
     }
@@ -390,13 +442,13 @@ function render() {
 }
 
 function result() {
-  view = "result"; layout(); cue(); $("script").hidden = true; $("play").disabled = true; $("showResult").textContent = "問題に戻る";
+  view = "result"; layout(); cue(); showDoc(null); $("script").hidden = true; $("play").disabled = true; $("showResult").textContent = "問題に戻る";
   const R = $("right"); R.textContent = "";
   const card = el("section", {className:"q"}, el("h2", {}, "成績（最新の解答）")), tb = el("table");
   tb.append(el("tr", {}, ...["Part","正解","解いた数","正答率"].map(t => el("th", {}, t))));
   const line = (name, ns) => { const d = ns.filter(n => S.ans[n]), o = d.filter(n => S.ans[n] === T.ex[n].a);
     tb.append(el("tr", {}, el("td", {}, name), el("td", {}, String(o.length)), el("td", {}, `${d.length} / ${ns.length}`), el("td", {}, d.length ? Math.round(o.length / d.length * 100) + "%" : "－"))); };
-  for (const p of [1,2,3,4]) line("Part " + p, T.groups.filter(g => g.part === p).flatMap(g => g.q));
+  for (const p of PARTNUMS) line("Part " + p, T.groups.filter(g => g.part === p).flatMap(g => g.q));
   line("合計", T.groups.flatMap(g => g.q));
   const grid = el("div", {className:"grid"});
   T.groups.forEach((g, k) => g.q.forEach(n => grid.append(el("button", {textContent:n, title: S.marks.includes(n) ? "この問題を開く（マーク済み）" : "この問題を開く",
@@ -416,9 +468,17 @@ document.title = T.title;
 LIST.forEach(t => $("test").append(el("option", {value:t.id, textContent:t.title})));
 $("test").value = T.id;
 $("test").onchange = e => { location.search = "?test=" + e.target.value; };
+// 「出題」の Part はテストにあるものだけにする
+$("mode").querySelectorAll("option").forEach(o => { if (/^\d$/.test(o.value)) o.remove(); });
+PARTNUMS.forEach(p => $("mode").insertBefore(el("option", {value:String(p), textContent:"Part " + p}), $("mode").querySelector('[value="wrong"]')));
+if (![...$("mode").options].some(o => o.value === S.mode)) S.mode = "all";
+if (READ) {
+  $("title").textContent = "TOEIC リーディング練習";
+  for (const e of [document.querySelector(".video"), document.querySelector(".bar"), $("status"), $("rate").parentElement]) e.hidden = true;
+}
 $("mode").value = S.mode; $("rate").value = S.rate;
 buildList(); render(); layout(); sync();
-document.head.append(el("script", {src:"https://www.youtube.com/iframe_api", onerror(){ status("YouTube に接続できませんでした。ネット接続を確認してください。"); }}));
+if (!READ) document.head.append(el("script", {src:"https://www.youtube.com/iframe_api", onerror(){ status("YouTube に接続できませんでした。ネット接続を確認してください。"); }}));
 </script>
 </body>
 </html>
