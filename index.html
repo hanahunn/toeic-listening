@@ -132,10 +132,10 @@ const PARTS = {1:"写真描写", 2:"応答問題", 3:"会話問題", 4:"説明�
 // リーディングのテストは動画を使わず、左に本文、右に設問と選択肢を出す
 const READ = T.kind === "reading", PARTNUMS = [...new Set(T.groups.map(g => g.part))];
 // 保存データ: ans = 最新の解答, wrong = まだ正解し直していない問題, pos = 出題ごとの続きの位置
-// at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻, marks = マークした問題（この端末だけ）
+// at = 問題ごとの解答時刻, cleared = 「記録を消す」を共有した時刻, marks = マークした問題, mt = マークを付けた・外した時刻
 const read = key => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { return {}; } };
 const write = (key, v) => localStorage.setItem(key, JSON.stringify(v));
-let S = Object.assign({ans:{}, wrong:[], mode:"all", pos:{}, rate:1, at:{}, cleared:0, marks:[]}, read(KEY));
+let S = Object.assign({ans:{}, wrong:[], mode:"all", pos:{}, rate:1, at:{}, cleared:0, marks:[], mt:{}}, read(KEY));
 const save = () => write(KEY, S);
 
 let list = [], i = 0, picks = {}, checked = false, view = "quiz";
@@ -151,7 +151,8 @@ function buildList() {
 }
 function toggleMark(n) {
   S.marks = S.marks.includes(n) ? S.marks.filter(x => x !== n) : [...S.marks, n].sort((a, b) => a - b);
-  save();
+  S.mt = S.mt || {}; S.mt[n] = Math.max(Date.now(), (S.mt[n] || 0) + 1); // 外したことも共有するので、時刻を残す
+  save(); markDirty(T.id); sync();
 }
 const cur = () => list[i];
 const letters = g => g.part === 2 ? ["A","B","C"] : ["A","B","C","D"];
@@ -227,18 +228,32 @@ const ERR = {
   net: "保存先につながりませんでした。", busy: "保存先が混み合っています。", bad: "保存先とのやり取りに失敗しました。"
 };
 
-// 共有する形: { c: 記録を消した時刻, a: { 問題番号: [解答, 解答した時刻] } }。時刻のない昔の解答は 1（いちばん古い）とする
+// 共有する形: { c: 記録を消した時刻, a: { 問題番号: [解答, 解答した時刻] }, m: { 問題番号: [1 付けた / 0 外した, 時刻] } }
+// 時刻のない昔の解答やマークは 1（いちばん古い）とする
 function pack(s) {
-  const a = {}; for (const n in s.ans || {}) a[n] = [s.ans[n], (s.at || {})[n] || 1];
-  return {c:s.cleared || 0, a};
+  const a = {}, m = {}, mt = s.mt || {};
+  for (const n in s.ans || {}) a[n] = [s.ans[n], (s.at || {})[n] || 1];
+  for (const n in mt) m[n] = [0, mt[n]];
+  for (const n of s.marks || []) m[n] = [1, mt[n] || 1];
+  return {c:s.cleared || 0, a, m};
 }
-function unpack(s, d) { s.ans = {}; s.at = {}; s.cleared = d.c; for (const n in d.a) [s.ans[n], s.at[n]] = d.a[n]; }
-// 問題ごとに新しいほうを残し、「記録を消す」より前の解答は捨てる（保存先の merge と同じ）
+function unpack(s, d) {
+  s.ans = {}; s.at = {}; s.cleared = d.c; for (const n in d.a) [s.ans[n], s.at[n]] = d.a[n];
+  s.mt = {}; s.marks = []; for (const n in d.m) { s.mt[n] = d.m[n][1]; if (d.m[n][0]) s.marks.push(+n); }
+  s.marks.sort((p, q) => p - q);
+}
+// 問題ごとに新しいほうを残し、「記録を消す」より前の解答は捨てる。マークは記録を消しても残す（保存先の merge と同じ）
 function merge(x, y) {
-  const out = {c:Math.max(x.c, y.c), a:{}};
-  for (const s of [x, y]) for (const n in s.a) {
-    const v = s.a[n], o = out.a[n];
-    if (v[1] > out.c && (!o || v[1] > o[1] || (v[1] === o[1] && v[0] > o[0]))) out.a[n] = v;
+  const out = {c:Math.max(x.c, y.c), a:{}, m:{}};
+  for (const s of [x, y]) {
+    for (const n in s.a) {
+      const v = s.a[n], o = out.a[n];
+      if (v[1] > out.c && (!o || v[1] > o[1] || (v[1] === o[1] && v[0] > o[0]))) out.a[n] = v;
+    }
+    for (const n in s.m || {}) {
+      const v = s.m[n], o = out.m[n];
+      if (!o || v[1] > o[1] || (v[1] === o[1] && v[0] > o[0])) out.m[n] = v;
+    }
   }
   return out;
 }
@@ -247,13 +262,14 @@ function absorb(d) {
   const old = pack(S), now = merge(old, d);
   if (JSON.stringify(old) === JSON.stringify(now)) return false;
   if (now.c > old.c) S.pos = {};
+  const g = cur(), shown = g ? g.q.map(n => S.marks.includes(n)).join() : "";
   unpack(S, now);
   S.wrong = Object.keys(S.ans).filter(n => T.ex[n] && S.ans[n] !== T.ex[n].a).map(Number);
-  // 解いている途中の画面は動かさない
+  // 解いている途中の画面は動かさない（表示中の問題のマークだけは付け直す）
   if (view === "result") result();
-  else if (S.mode === "wrong" && !checked && !seg && !Object.keys(picks).length) {
-    const g = cur(); buildList(); const k = list.indexOf(g); if (k < 0) open(0); else { i = k; render(); }
-  }
+  else if (picked() && !checked && !seg && !Object.keys(picks).length) {
+    buildList(); const k = list.indexOf(g); if (k < 0) open(0); else { i = k; render(); }
+  } else if (g && g.q.map(n => S.marks.includes(n)).join() !== shown) render();
   return true;
 }
 function markDirty(id) { if (shared()) { const d = read(DIRTY); d[id] = (d[id] || 0) + 1; write(DIRTY, d); } }
@@ -313,7 +329,7 @@ async function connect(url, key, say) {
   const u = saveUrl(url); if (u.error) return say(u.error);
   if (!key) return say("合言葉を入力してください。");
   say("保存先に確認しています…");
-  const c = {url:u.url, key}, empty = {}; LIST.forEach(t => { empty[t.id] = {c:0, a:{}}; });
+  const c = {url:u.url, key}, empty = {}; LIST.forEach(t => { empty[t.id] = {c:0, a:{}, m:{}}; });
   const r = await post(c, empty);
   if (!r.ok) return say(ERR[r.error] + (r.error === "net" ? "URL と電波、公開の設定（アクセスできるユーザー: 全員）を確かめてください。" : ""));
   // 共有側で記録を消したことがあると、それより古い解答は消える。黙って消さずに確かめる
@@ -323,7 +339,7 @@ async function connect(url, key, say) {
   if (count && confirm(`共有側では、以前に記録を消しています。この端末に残っている古い解答が ${count} 問あります。\n\nOK: この端末の解答を共有側へ移す\nキャンセル: この端末からも消す`))
     for (const [id, s, ns] of stale) { s.at = s.at || {}; for (const n of ns) s.at[n] = r.tests[id].c + 1; write("toeic-" + id, s); }
   cfg = c; write(CFG, cfg); problem = "";
-  for (const [id, s] of local) if (Object.keys(pack(s).a).length) markDirty(id);
+  for (const [id, s] of local) { const d = pack(s); if (Object.keys(d.a).length || Object.keys(d.m).length) markDirty(id); }
   if (view === "result") result();
   sync();
 }
