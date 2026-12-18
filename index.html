@@ -55,6 +55,9 @@ summary{cursor:pointer;color:var(--main);font-size:14px;padding:6px 0}
 table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;font-variant-numeric:tabular-nums}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin:12px 0}
 .grid button{padding:0;min-height:38px;font-size:14px}
+.grids .grid{margin:6px 0 14px}
+.gridhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin:16px 0 0;padding-bottom:4px;border-bottom:1px solid var(--line, #ccc);font-size:15px}
+.gridscore{font-weight:400;font-size:13px;opacity:.75}
 .grid .ok{background:var(--okbg);color:var(--ok)}.grid .ng{background:var(--ngbg);color:var(--ng);font-weight:700;text-decoration:underline}
 /* マーク: 見直したい問題に付ける印 */
 .q .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px}.q .head h2{margin:0}
@@ -466,9 +469,15 @@ function result() {
     tb.append(el("tr", {}, el("td", {}, name), el("td", {}, String(o.length)), el("td", {}, `${d.length} / ${ns.length}`), el("td", {}, d.length ? Math.round(o.length / d.length * 100) + "%" : "－"))); };
   for (const p of PARTNUMS) line("Part " + p, T.groups.filter(g => g.part === p).flatMap(g => g.q));
   line("合計", T.groups.flatMap(g => g.q));
-  const grid = el("div", {className:"grid"});
-  T.groups.forEach((g, k) => g.q.forEach(n => grid.append(el("button", {textContent:n, title: S.marks.includes(n) ? "この問題を開く（マーク済み）" : "この問題を開く",
-    className: (S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "") + (S.marks.includes(n) ? " mk" : ""), onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))));
+  const grids = el("div", {className:"grids"});
+  for (const p of PARTNUMS) { // Part ごとに見出しをつけて番号を分ける
+    const ns = T.groups.filter(g => g.part === p).flatMap(g => g.q), ok = ns.filter(n => S.ans[n] && S.ans[n] === T.ex[n].a).length;
+    const grid = el("div", {className:"grid"});
+    T.groups.forEach((g, k) => { if (g.part === p) g.q.forEach(n => grid.append(el("button", {textContent:n, title: S.marks.includes(n) ? "この問題を開く（マーク済み）" : "この問題を開く",
+      className: (S.ans[n] ? (S.ans[n] === T.ex[n].a ? "ok" : "ng") : "") + (S.marks.includes(n) ? " mk" : ""), onclick(){ S.mode = $("mode").value = "all"; buildList(); open(k); }}))); });
+    grids.append(el("h3", {className:"gridhead"}, el("span", {}, `Part ${p} ${PARTS[p]}`), el("span", {className:"gridscore"}, `正解 ${ok} / ${ns.length}`)), grid);
+  }
+  const grid = grids;
   const start = mode => { S.mode = $("mode").value = mode; save(); buildList(); open(0); };
   const again = el("button", {className:"primary", textContent:`間違えた問題を解き直す（${S.wrong.length}問）`, disabled:!S.wrong.length, onclick(){ start("wrong"); }});
   const marked = el("button", {className:"primary", textContent:`マークした問題を解く（${S.marks.length}問）`, disabled:!S.marks.length, onclick(){ start("marked"); }});
