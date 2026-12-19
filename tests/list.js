@@ -9,4 +9,8 @@ window.TOEIC_LIST = [
   { id: "reading03", title: "Reading 03" },
   { id: "reading04", title: "Reading 04" },
   { id: "reading05", title: "Reading 05" },
+  { id: "reading06", title: "Reading 06" },
+  { id: "reading07", title: "Reading 07" },
+  { id: "reading08", title: "Reading 08" },
+  { id: "reading09", title: "Reading 09" },
 ];
