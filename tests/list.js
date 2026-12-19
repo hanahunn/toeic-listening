@@ -13,4 +13,8 @@ window.TOEIC_LIST = [
   { id: "reading07", title: "Reading 07" },
   { id: "reading08", title: "Reading 08" },
   { id: "reading09", title: "Reading 09" },
+  { id: "practice01", title: "練習問題 1" },
+  { id: "practice02", title: "練習問題 2" },
+  { id: "practice03", title: "練習問題 3" },
+  { id: "practice04", title: "練習問題 4" },
 ];
